@@ -2,12 +2,14 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_sqlcipher/sqflite.dart';
 
-/// Membuka & mengelola database SQLite.
+import 'db_key_manager.dart';
+
+/// Membuka & mengelola database SQLite terenkripsi (SQLCipher).
 ///
-/// Catatan enkripsi: paket `sqflite_sqlcipher` sudah dipakai, TAPI kita belum
-/// kasih password (DB masih polos selama development). Enkripsi SQLCipher
-/// dinyalakan di akhir Fase 1 dengan mengisi `password:` dari key manager —
-/// semua akses DB lewat kelas ini, jadi perubahannya terpusat di satu tempat.
+/// Kunci diambil dari [DbKeyManager] (secure storage). Kalau file DB lama
+/// tidak bisa dibuka dengan kunci (mis. sisa DB dev yang belum terenkripsi,
+/// atau kunci berubah), DB di-reset — aman karena koleksi bisa ditarik ulang
+/// dari Google Drive (Fase 3).
 class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
@@ -17,17 +19,27 @@ class AppDatabase {
 
   Database? _db;
 
-  Future<Database> get database async {
-    return _db ??= await _open();
-  }
+  Future<Database> get database async => _db ??= await _open();
 
   Future<Database> _open() async {
     final dir = await getApplicationDocumentsDirectory();
     final path = p.join(dir.path, _dbName);
+    final key = await DbKeyManager.rawKey();
+
+    try {
+      return await _openWith(path, key);
+    } catch (_) {
+      // Tidak bisa dibuka dengan kunci → reset file lalu buat ulang.
+      await deleteDatabase(path);
+      return await _openWith(path, key);
+    }
+  }
+
+  Future<Database> _openWith(String path, String key) {
     return openDatabase(
       path,
+      password: key,
       version: _dbVersion,
-      // password: null  ->  belum terenkripsi (diisi di akhir Fase 1).
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -56,7 +68,6 @@ class AppDatabase {
     await db.execute(
         'CREATE INDEX idx_comics_last_read ON comics(last_read_at DESC)');
 
-    // Pemetaan domain yang berubah: alias -> kanonik.
     await db.execute('''
       CREATE TABLE site_aliases (
         alias_domain     TEXT PRIMARY KEY,
@@ -64,7 +75,6 @@ class AppDatabase {
       )
     ''');
 
-    // Metadata sync (last_sync_at, drive_file_id, dll).
     await db.execute('''
       CREATE TABLE sync_meta (
         key   TEXT PRIMARY KEY,
@@ -77,7 +87,6 @@ class AppDatabase {
     // Migrasi antar versi skema ditambahkan di sini seiring waktu.
   }
 
-  /// Hanya untuk test/dev: tutup koneksi.
   Future<void> close() async {
     await _db?.close();
     _db = null;
