@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
+import '../sync/sync_sheet.dart';
 import '../../app/providers.dart';
 import '../reader/reader_screen.dart';
 import 'comic.dart';
@@ -53,6 +53,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       appBar: AppBar(
         title: const Text('Comic Tracker'),
         actions: [
+          IconButton(
+            tooltip: 'Sync Google Drive',
+            icon: const Icon(Icons.cloud_sync),
+            onPressed: () async {
+              await SyncSheet.show(context);
+              ref.invalidate(comicsProvider);
+            },
+          ),
           IconButton(
             tooltip: _grid ? 'Tampilan list' : 'Tampilan grid',
             icon: Icon(_grid ? Icons.view_list : Icons.grid_view),

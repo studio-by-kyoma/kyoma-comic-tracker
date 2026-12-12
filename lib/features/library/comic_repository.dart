@@ -42,6 +42,24 @@ class ComicRepository {
     return rows.map(Comic.fromMap).toList();
   }
 
+  /// Semua komik termasuk tombstone (deleted) — dipakai sync.
+  Future<List<Comic>> allForSync() async {
+    final db = await _appDb.database;
+    final rows = await db.query('comics');
+    return rows.map(Comic.fromMap).toList();
+  }
+
+  /// Ganti seluruh isi tabel dengan hasil merge (dipakai sync).
+  Future<void> replaceAll(List<Comic> comics) async {
+    final db = await _appDb.database;
+    await db.transaction((txn) async {
+      await txn.delete('comics');
+      for (final c in comics) {
+        await txn.insert('comics', c.toMap());
+      }
+    });
+  }
+
   Future<void> recordChapter(ParsedChapter ch, {String? coverUrl}) async {
     final db = await _appDb.database;
     final domain = await _canonicalDomain(db, ch.siteDomain);
@@ -109,7 +127,6 @@ class ComicRepository {
         conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  // --- Metadata sederhana (preferensi UI, status sync, dll) ---
   Future<String?> getMeta(String key) async {
     final db = await _appDb.database;
     final rows = await db.query('sync_meta',
