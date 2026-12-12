@@ -39,6 +39,15 @@ class GoogleAuth {
     await _user!.authorizationClient.authorizeScopes(scopes);
   }
 
+  /// Pulihkan sesi login lama tanpa prompt (buat auto-sync saat app dibuka).
+  Future<void> tryRestore() async {
+    await _ensureInit();
+    final result = GoogleSignIn.instance.attemptLightweightAuthentication();
+    if (result != null) {
+      _user = await result;
+    }
+  }
+
   /// Header Authorization untuk panggilan Drive REST, atau null kalau belum siap.
   Future<Map<String, String>?> headers() async {
     await _ensureInit();

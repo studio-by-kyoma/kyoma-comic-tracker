@@ -43,6 +43,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       ),
     );
     ref.invalidate(comicsProvider);
+    ref.read(syncServiceProvider).syncIfSignedIn().then((ok) {
+      if (ok) ref.invalidate(comicsProvider);
+    });
   }
 
   @override
