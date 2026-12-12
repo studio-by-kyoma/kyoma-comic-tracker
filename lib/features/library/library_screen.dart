@@ -5,7 +5,7 @@ import '../../app/providers.dart';
 import '../reader/reader_screen.dart';
 import 'comic.dart';
 
-/// Layar utama: daftar komik (dengan cover) + search + tambah/edit manual.
+/// Layar utama: daftar komik + search + tambah/edit + toggle list/grid.
 class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key});
 
@@ -15,6 +15,25 @@ class LibraryScreen extends ConsumerStatefulWidget {
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   String _query = '';
+  bool _grid = false; // false = list ke bawah, true = grid tiles
+
+  @override
+  void initState() {
+    super.initState();
+    _loadViewMode();
+  }
+
+  Future<void> _loadViewMode() async {
+    final v = await ref.read(comicRepositoryProvider).getMeta('view_mode');
+    if (mounted && v != null) setState(() => _grid = v == 'grid');
+  }
+
+  Future<void> _toggleView() async {
+    setState(() => _grid = !_grid);
+    await ref
+        .read(comicRepositoryProvider)
+        .setMeta('view_mode', _grid ? 'grid' : 'list');
+  }
 
   Future<void> _openReader(String url, {String? title}) async {
     await Navigator.push(
@@ -31,7 +50,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final comics = ref.watch(comicsProvider(_query));
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Comic Tracker')),
+      appBar: AppBar(
+        title: const Text('Comic Tracker'),
+        actions: [
+          IconButton(
+            tooltip: _grid ? 'Tampilan list' : 'Tampilan grid',
+            icon: Icon(_grid ? Icons.view_list : Icons.grid_view),
+            onPressed: _toggleView,
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showAddDialog,
         icon: const Icon(Icons.add),
@@ -55,11 +83,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             child: comics.when(
               data: (list) => list.isEmpty
                   ? const _EmptyState()
-                  : ListView.separated(
-                      itemCount: list.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1),
-                      itemBuilder: (_, i) => _tile(list[i]),
-                    ),
+                  : (_grid ? _gridView(list) : _listView(list)),
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (e, _) => Center(child: Text('Error: $e')),
             ),
@@ -69,36 +93,128 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
   }
 
-  Widget _tile(Comic c) {
-    return ListTile(
-      leading: _Cover(url: c.coverUrl),
-      title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        '${c.lastChapterLabel ?? 'Belum ada chapter'} · ${c.siteDomain}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      onTap: () {
-        final url = c.lastChapterUrl ?? c.landingUrl;
-        if (url != null) {
-          _openReader(url, title: c.title);
-        } else {
-          _snack('Komik ini belum punya URL. Edit dulu.');
-        }
+  // --- List ke bawah ---
+  Widget _listView(List<Comic> list) {
+    return ListView.separated(
+      itemCount: list.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (_, i) {
+        final c = list[i];
+        return ListTile(
+          leading: _Cover(url: c.coverUrl, width: 40, height: 56),
+          title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            '${c.lastChapterLabel ?? 'Belum ada chapter'} · ${c.siteDomain}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          onTap: () => _open(c),
+          trailing: PopupMenuButton<String>(
+            onSelected: (v) => _onAction(v, c),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'edit', child: Text('Edit')),
+              PopupMenuItem(value: 'delete', child: Text('Hapus')),
+            ],
+          ),
+        );
       },
-      trailing: PopupMenuButton<String>(
-        onSelected: (v) async {
-          if (v == 'edit') _showEditDialog(c);
-          if (v == 'delete') {
-            await ref.read(comicRepositoryProvider).softDelete(c.id);
-            ref.invalidate(comicsProvider);
-            _snack('"${c.title}" dihapus');
-          }
-        },
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: 'edit', child: Text('Edit')),
-          PopupMenuItem(value: 'delete', child: Text('Hapus')),
-        ],
+    );
+  }
+
+  // --- Grid tiles ---
+  Widget _gridView(List<Comic> list) {
+    return GridView.builder(
+      padding: const EdgeInsets.all(8),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        childAspectRatio: 0.55,
+        crossAxisSpacing: 8,
+        mainAxisSpacing: 8,
+      ),
+      itemCount: list.length,
+      itemBuilder: (_, i) {
+        final c = list[i];
+        return GestureDetector(
+          onTap: () => _open(c),
+          onLongPress: () => _showActions(c),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _Cover(url: c.coverUrl, width: double.infinity),
+              ),
+              const SizedBox(height: 4),
+              Text(c.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w600)),
+              Text(c.lastChapterLabel ?? '-',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Colors.grey)),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _open(Comic c) {
+    final url = c.lastChapterUrl ?? c.landingUrl;
+    if (url != null) {
+      _openReader(url, title: c.title);
+    } else {
+      _snack('Komik ini belum punya URL. Edit dulu.');
+    }
+  }
+
+  Future<void> _onAction(String v, Comic c) async {
+    if (v == 'edit') {
+      _showEditDialog(c);
+    } else if (v == 'delete') {
+      await ref.read(comicRepositoryProvider).softDelete(c.id);
+      ref.invalidate(comicsProvider);
+      _snack('"${c.title}" dihapus');
+    }
+  }
+
+  // Bottom sheet aksi (dipakai long-press di grid).
+  void _showActions(Comic c) {
+    showModalBottomSheet(
+      context: context,
+      builder: (_) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.menu_book),
+              title: const Text('Buka'),
+              onTap: () {
+                Navigator.pop(context);
+                _open(c);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit),
+              title: const Text('Edit'),
+              onTap: () {
+                Navigator.pop(context);
+                _showEditDialog(c);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete),
+              title: const Text('Hapus'),
+              onTap: () async {
+                Navigator.pop(context);
+                await ref.read(comicRepositoryProvider).softDelete(c.id);
+                ref.invalidate(comicsProvider);
+                _snack('"${c.title}" dihapus');
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -108,7 +224,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  // --- Buka URL baru, dengan warning kalau judulnya sudah ada ---
   Future<void> _showAddDialog() async {
     final ctrl = TextEditingController();
     final url = await showDialog<String>(
@@ -137,11 +252,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
     if (url == null || !url.startsWith('http')) return;
 
-    // Cek judul kembar sebelum buka.
     final parsed = ref.read(parserProvider).parse(url);
     if (parsed != null) {
-      final existing =
-          await ref.read(comicRepositoryProvider).findByTitle(parsed.suggestedTitle);
+      final existing = await ref
+          .read(comicRepositoryProvider)
+          .findByTitle(parsed.suggestedTitle);
       if (existing.isNotEmpty && mounted) {
         final choice = await _showDuplicateDialog(existing.first);
         if (choice == 'old') {
@@ -150,8 +265,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           if (openUrl != null) await _openReader(openUrl, title: old.title);
           return;
         }
-        if (choice != 'new') return; // batal
-        // 'new' -> lanjut buka URL baru
+        if (choice != 'new') return;
       }
     }
 
@@ -186,7 +300,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
   }
 
-  // --- Edit manual judul & chapter ---
   Future<void> _showEditDialog(Comic c) async {
     final titleCtrl = TextEditingController(text: c.title);
     final chapterCtrl = TextEditingController(text: c.lastChapterLabel ?? '');
@@ -234,28 +347,30 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
 /// Thumbnail cover dengan fallback ikon kalau kosong / gagal dimuat.
 class _Cover extends StatelessWidget {
-  const _Cover({this.url});
+  const _Cover({this.url, this.width = 40, this.height});
   final String? url;
+  final double width;
+  final double? height;
 
   @override
   Widget build(BuildContext context) {
     final placeholder = Container(
-      width: 40,
-      height: 56,
+      width: width,
+      height: height,
       color: Colors.grey.shade300,
-      child: const Icon(Icons.menu_book, size: 20, color: Colors.grey),
+      child: const Center(
+          child: Icon(Icons.menu_book, size: 24, color: Colors.grey)),
     );
-    if (url == null || url!.isEmpty) return placeholder;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(4),
-      child: Image.network(
-        url!,
-        width: 40,
-        height: 56,
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => placeholder,
-      ),
-    );
+    final child = (url == null || url!.isEmpty)
+        ? placeholder
+        : Image.network(
+            url!,
+            width: width,
+            height: height,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => placeholder,
+          );
+    return ClipRRect(borderRadius: BorderRadius.circular(6), child: child);
   }
 }
 

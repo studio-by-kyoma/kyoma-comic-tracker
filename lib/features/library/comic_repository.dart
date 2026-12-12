@@ -33,8 +33,6 @@ class ComicRepository {
     return rows.map(Comic.fromMap).toList();
   }
 
-  /// Cari komik dengan judul sama (abai huruf besar/kecil) — buat warning
-  /// "judul kembar" saat user mau buka URL baru.
   Future<List<Comic>> findByTitle(String title) async {
     final db = await _appDb.database;
     final rows = await db.query('comics',
@@ -44,10 +42,6 @@ class ComicRepository {
     return rows.map(Comic.fromMap).toList();
   }
 
-  /// Dipakai tracker: catat chapter dari hasil parser.
-  ///
-  /// [coverUrl] opsional (dari og:image halaman). Chapter terakhir hanya naik
-  /// kalau nomornya lebih tinggi; `last_read_at` selalu diperbarui.
   Future<void> recordChapter(ParsedChapter ch, {String? coverUrl}) async {
     final db = await _appDb.database;
     final domain = await _canonicalDomain(db, ch.siteDomain);
@@ -80,9 +74,8 @@ class ComicRepository {
 
     final current = Comic.fromMap(existing.first);
     final isHigher = (current.lastChapterNum ?? -1) < ch.chapterNumber;
-    // Isi cover hanya kalau belum punya (jangan timpa yang sudah ada).
-    final needCover =
-        cover != null && (current.coverUrl == null || current.coverUrl!.isEmpty);
+    final needCover = cover != null &&
+        (current.coverUrl == null || current.coverUrl!.isEmpty);
 
     final updated = current.copyWith(
       lastReadAt: now,
@@ -113,6 +106,20 @@ class ComicRepository {
     final db = await _appDb.database;
     await db.insert('site_aliases',
         {'alias_domain': alias, 'canonical_domain': canonical},
+        conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  // --- Metadata sederhana (preferensi UI, status sync, dll) ---
+  Future<String?> getMeta(String key) async {
+    final db = await _appDb.database;
+    final rows = await db.query('sync_meta',
+        columns: ['value'], where: 'key = ?', whereArgs: [key], limit: 1);
+    return rows.isEmpty ? null : rows.first['value'] as String?;
+  }
+
+  Future<void> setMeta(String key, String value) async {
+    final db = await _appDb.database;
+    await db.insert('sync_meta', {'key': key, 'value': value},
         conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
