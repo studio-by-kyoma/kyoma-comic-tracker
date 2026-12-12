@@ -19,6 +19,9 @@ class ParsedChapter {
   /// Kunci kanonik untuk upsert & sync, mis. `komiku.org/solo-leveling`.
   final String comicKey;
 
+  /// Judul usulan dari slug, mis. `Solo Leveling` (bisa diedit manual user).
+  final String suggestedTitle;
+
   /// Nomor chapter sebagai angka (mendukung desimal, mis. 10.5).
   final double chapterNumber;
 
@@ -32,6 +35,7 @@ class ParsedChapter {
     required this.siteDomain,
     required this.comicSlug,
     required this.comicKey,
+    required this.suggestedTitle,
     required this.chapterNumber,
     required this.chapterLabel,
     required this.url,
@@ -46,13 +50,14 @@ class ParsedChapter {
       other.siteDomain == siteDomain &&
       other.comicSlug == comicSlug &&
       other.comicKey == comicKey &&
+      other.suggestedTitle == suggestedTitle &&
       other.chapterNumber == chapterNumber &&
       other.chapterLabel == chapterLabel &&
       other.url == url;
 
   @override
-  int get hashCode => Object.hash(
-      siteDomain, comicSlug, comicKey, chapterNumber, chapterLabel, url);
+  int get hashCode => Object.hash(siteDomain, comicSlug, comicKey,
+      suggestedTitle, chapterNumber, chapterLabel, url);
 }
 
 /// Aturan khusus per situs. Kosong dulu — heuristik generik sudah cukup
@@ -72,26 +77,20 @@ class ComicUrlParser {
 
     final domain = _normalizeHost(uri.host);
 
-    // Lapis 1: aturan per situs.
     final rule = _siteRules[domain];
     if (rule != null) {
       final r = rule(uri);
       if (r != null) return r;
     }
 
-    // Lapis 2: heuristik generik.
     return _genericParse(uri, domain);
   }
 
   ParsedChapter? _genericParse(Uri uri, String domain) {
-    // Ambil segmen path non-kosong terakhir, mis.
-    // /solo-leveling-chapter-132/  ->  "solo-leveling-chapter-132"
     final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
     if (segments.isEmpty) return null;
     final last = segments.last;
 
-    // Cocokkan pola: <slug>-chapter-<nomor>
-    // Nomor boleh desimal: 10.5 atau bentuk dash 10-5.
     final match = RegExp(
       r'^(.*?)-chapter-(\d+(?:[.-]\d+)?)$',
       caseSensitive: false,
@@ -110,6 +109,7 @@ class ComicUrlParser {
       siteDomain: domain,
       comicSlug: slug,
       comicKey: '$domain/$slug',
+      suggestedTitle: _titleFromSlug(slug),
       chapterNumber: number,
       chapterLabel: _label(number),
       url: normalizedUrl,
@@ -117,10 +117,15 @@ class ComicUrlParser {
   }
 
   String _label(double n) {
-    // 10.0 -> "Chapter 10", 10.5 -> "Chapter 10.5"
     final s = n % 1 == 0 ? n.toInt().toString() : n.toString();
     return 'Chapter $s';
   }
+
+  String _titleFromSlug(String slug) => slug
+      .split('-')
+      .where((w) => w.isNotEmpty)
+      .map((w) => w[0].toUpperCase() + w.substring(1))
+      .join(' ');
 
   String _normalizeHost(String host) {
     var h = host.toLowerCase();
